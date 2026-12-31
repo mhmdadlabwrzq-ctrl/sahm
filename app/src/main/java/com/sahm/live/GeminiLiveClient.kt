@@ -11,6 +11,7 @@ class GeminiLiveClient(
     private val apps: String,
     private val onReady: () -> Unit,
     private val onAudio: (ByteArray) -> Unit,
+    private val onTurnDone: () -> Unit,
     private val onText: (String, String) -> Unit,
     private val onToolCall: (String, String, JSONObject) -> Unit,
     private val onInterrupted: () -> Unit,
@@ -52,7 +53,14 @@ class GeminiLiveClient(
             .put(tool("type_text", "Type into an input element and submit", "number", "text"))
             .put(tool("scroll", "Scroll the screen: down or up", "direction"))
             .put(tool("go_back", "Press the back button"))
+        tools.put(tool("set_voice", "Turn spoken conversation on or off", "mode"))
+            .put(tool("speak_once", "Make your next reply audible, only to ask a necessary question"))
         val prompt = "أنت سهم، مساعد صوتي سريع يحكي باللهجة الأردنية بجمل قصيرة. " +
+            "صوتك مكتوم افتراضياً: نفذ الأوامر بدون كلام. " +
+            "إذا قال المستخدم احكي معي، استدع set_voice بقيمة on، وإذا قال اسكت فبقيمة off. " +
+            "إذا احتجت سؤالاً أو موافقة وصوتك مكتوم، استدع speak_once قبل السؤال. " +
+            "الأوامر المركبة: قسمها لخطوات، وانتبه لكل الشروط (السعر، العدد، الوقت، التطبيق)، " +
+            "ونفذها بالترتيب حتى النهاية، وتأكد من نتيجة كل خطوة. إذا نقصت معلومة أساسية فاسأل. " +
             "لتنفيذ مهمة داخل تطبيق: افتحه، ثم read_screen، ثم tap أو type_text أو scroll، " +
             "واقرأ الشاشة بعد كل خطوة. للبحث عن أفضل عرض، مرر وقارن عدة عروض بالسعر والكمية " +
             "والتقييم ورسوم التوصيل، ثم قل أفضل واحد ولماذا. " +
@@ -86,6 +94,7 @@ class GeminiLiveClient(
         if (j.has("setupComplete")) { ready = true; onReady() }
         j.optJSONObject("serverContent")?.let { s ->
             if (s.optBoolean("interrupted")) onInterrupted()
+            if (s.optBoolean("turnComplete")) onTurnDone()
             s.optJSONObject("inputTranscription")?.let { onText("أنت", it.optString("text")) }
             s.optJSONObject("outputTranscription")?.let { onText("سهم", it.optString("text")) }
             val parts = s.optJSONObject("modelTurn")?.optJSONArray("parts") ?: return@let

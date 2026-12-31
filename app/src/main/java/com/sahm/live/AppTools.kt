@@ -23,7 +23,10 @@ object AppTools {
                     ?: list.firstOrNull { q.isNotEmpty() && it.first.contains(q, true) }
                     ?: return "app not found"
                 val launch = c.packageManager.getLaunchIntentForPackage(hit.second) ?: return "cannot open"
-                s.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (!s.tapIcon(hit.first)) {
+                    s.flyTo(500, 900); Thread.sleep(450)
+                    s.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 "ok"
             }
             "read_screen" -> return s.read()
