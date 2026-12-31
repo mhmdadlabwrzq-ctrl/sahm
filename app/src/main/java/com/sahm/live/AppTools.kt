@@ -1,0 +1,39 @@
+package com.sahm.live
+
+import android.content.Context
+import android.content.Intent
+import org.json.JSONObject
+
+object AppTools {
+    private fun apps(c: Context): List<Pair<String, String>> {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return c.packageManager.queryIntentActivities(i, 0)
+            .map { it.loadLabel(c.packageManager).toString() to it.activityInfo.packageName }
+    }
+
+    fun appNames(c: Context) = apps(c).joinToString("، ") { it.first }
+
+    fun run(c: Context, name: String, a: JSONObject): String {
+        val s = ControlService.instance ?: return "التحكم بالتطبيقات غير مفعل، اطلب من المستخدم تفعيله"
+        val result = when (name) {
+            "open_app" -> {
+                val q = a.getString("app_name").trim()
+                val list = apps(c)
+                val hit = list.firstOrNull { it.first.equals(q, true) }
+                    ?: list.firstOrNull { q.isNotEmpty() && it.first.contains(q, true) }
+                    ?: return "app not found"
+                val launch = c.packageManager.getLaunchIntentForPackage(hit.second) ?: return "cannot open"
+                s.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                "ok"
+            }
+            "read_screen" -> return s.read()
+            "tap" -> s.tap(a.getString("number").toInt())
+            "type_text" -> s.type(a.getString("number").toInt(), a.getString("text"))
+            "scroll" -> s.scroll(a.getString("direction") == "down")
+            "go_back" -> { s.performGlobalAction(1); "ok" }
+            else -> "unknown tool"
+        }
+        Thread.sleep(700) // انتظار تحميل الشاشة
+        return result
+    }
+}

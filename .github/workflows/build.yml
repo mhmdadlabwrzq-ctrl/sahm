@@ -1,23 +1,14 @@
-name: APK
+name: Build APK
 on: [push, workflow_dispatch]
-permissions:
-  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -o '*.zip' -x '.github/*'
-      - run: |
-          sed -i '/SEND_SMS/d' app/src/main/AndroidManifest.xml
-          sed -i 's/send != null -> save(send.destructured)/send != null -> log.text = "الرسائل المؤجلة متوقفة"/' app/src/main/java/com/sahm/app/MainActivity.kt
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.9' }
+        with: { gradle-version: '8.7' }
       - run: gradle assembleDebug
-      - run: gh release create "v${{ github.run_number }}" app/build/outputs/apk/debug/app-debug.apk --title "Sahm" --notes "APK"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-          
+      - uses: actions/upload-artifact@v4
+        with: { name: sahm-apk, path: app/build/outputs/apk/debug/app-debug.apk }
