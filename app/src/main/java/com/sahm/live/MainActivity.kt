@@ -25,7 +25,6 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 80, 40, 40)
-            addView(guide())
             addView(key)
             addView(button("ابدأ") {
                 prefs.edit().putString("key", key.text.toString().trim()).apply()
@@ -41,32 +40,30 @@ class MainActivity : Activity() {
             addView(status)
             addView(ScrollView(this@MainActivity).apply { addView(log) })
         }
-        setContentView(root)
+        val screen = FrameLayout(this).apply { addView(root) }
+        setContentView(screen)
+        if (b == null) intro(screen)
         Bus.listener = { runOnUiThread { status.text = Bus.status; log.text = Bus.log.toString() } }
         Bus.listener?.invoke()
     }
 
-    // شرح متحرك: السهم يتحرك والخطوات تتبدل
-    private fun guide(): LinearLayout {
-        val steps = listOf("١. حط مفتاح Gemini", "٢. فعّل التحكم بالتطبيقات",
-            "٣. اكبس ابدأ", "٤. قل: افتح يوتيوب", "للمحادثة قل: احكي معي")
-        val arrow = ImageView(this).apply { setImageResource(R.drawable.arrow) }
-        val text = TextView(this).apply { textSize = 18f }
-        var i = 0
-        fun next() {
-            if (isFinishing || isDestroyed) return
-            text.text = steps[i++ % steps.size]
-            arrow.translationX = -120f
-            arrow.animate().translationX(0f).setDuration(700).start()
-            text.postDelayed({ next() }, 2500)
+    // غلاف متحرك يختفي بعد ثوانٍ أو باللمس
+    @android.annotation.SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun intro(screen: FrameLayout) {
+        val web = android.webkit.WebView(this).apply {
+            setBackgroundColor(0xFF121316.toInt())
+            settings.javaScriptEnabled = true
+            loadUrl("file:///android_asset/intro.html")
         }
-        text.post { next() }
-        return LinearLayout(this).apply {
-            setBackgroundColor(0xFFFFFFFF.toInt())
-            setPadding(150, 20, 20, 20)
-            text.setTextColor(0xFF222222.toInt())
-            addView(arrow); addView(text)
+        var done = false
+        fun close() {
+            if (done) return
+            done = true
+            web.animate().alpha(0f).setDuration(500).withEndAction { screen.removeView(web); web.destroy() }
         }
+        web.setOnTouchListener { _, _ -> close(); true }
+        screen.addView(web)
+        web.postDelayed({ close() }, 8500)
     }
 
     override fun onDestroy() { Bus.listener = null; super.onDestroy() }

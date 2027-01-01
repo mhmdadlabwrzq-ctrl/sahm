@@ -1,6 +1,7 @@
 package com.sahm.live
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.animation.ValueAnimator
 import android.graphics.*
@@ -31,14 +32,13 @@ class ControlService : AccessibilityService() {
 
     fun flyTo(x: Int, y: Int) = main.post {
         val wm = getSystemService(WindowManager::class.java)
-        val v = logo ?: ImageView(this).apply {
-            setImageResource(R.drawable.arrow)
+        val v = logo ?: ShineArrow(this).apply {
             wm.addView(this, pos); logo = this
         }
         val fromX = pos.x; val fromY = pos.y
         anim?.cancel()
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 350
+            duration = 180
             addUpdateListener {
                 val p = it.animatedValue as Float
                 pos.x = (fromX + (x - 8 - fromX) * p).toInt()
@@ -48,9 +48,9 @@ class ControlService : AccessibilityService() {
             start()
         }
         v.pivotX = 8f; v.pivotY = 8f // رأس السهم ثابت
-        v.animate().scaleX(1.4f).scaleY(1.4f).setDuration(175)
+        v.animate().scaleX(1.4f).scaleY(1.4f).setDuration(90)
             .withEndAction { v.pivotX = 8f; v.pivotY = 8f // رأس السهم ثابت
-        v.animate().scaleX(1f).scaleY(1f).setDuration(175) }
+        v.animate().scaleX(1f).scaleY(1f).setDuration(90) }
     }
 
     fun hideLogo() = main.post {
@@ -68,7 +68,7 @@ class ControlService : AccessibilityService() {
         nodes.clear()
         val out = StringBuilder()
         fun walk(n: AccessibilityNodeInfo?) {
-            if (n == null || nodes.size >= 150) return
+            if (n == null || nodes.size >= 250) return
             val label = (n.text ?: n.contentDescription)?.toString() ?: ""
             if (n.isVisibleToUser && !n.isPassword && (label.isNotBlank() || n.isClickable || n.isEditable)) {
                 out.append(nodes.size).append(": ").append(label.take(100))
@@ -85,7 +85,7 @@ class ControlService : AccessibilityService() {
     // يرجع للشاشة الرئيسية ويكبس أيقونة التطبيق بالسهم إذا كانت ظاهرة
     fun tapIcon(label: String): Boolean {
         performGlobalAction(GLOBAL_ACTION_HOME)
-        Thread.sleep(600)
+        Thread.sleep(400)
         read()
         val i = nodes.indexOfFirst {
             (it.text ?: it.contentDescription)?.toString().equals(label, true)
@@ -97,7 +97,7 @@ class ControlService : AccessibilityService() {
         var n = nodes.getOrNull(i) ?: return "bad number, read_screen again"
         val r = Rect().also { n.getBoundsInScreen(it) }
         flyTo(r.centerX(), r.centerY())
-        Thread.sleep(450)
+        Thread.sleep(200)
         while (!n.isClickable) n = n.parent ?: return "not clickable"
         return if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "ok" else "failed"
     }
@@ -106,7 +106,7 @@ class ControlService : AccessibilityService() {
         val n = nodes.getOrNull(i) ?: return "bad number"
         val r = Rect().also { n.getBoundsInScreen(it) }
         flyTo(r.centerX(), r.centerY())
-        Thread.sleep(450)
+        Thread.sleep(200)
         n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -114,6 +114,58 @@ class ControlService : AccessibilityService() {
         if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "failed"
         if (android.os.Build.VERSION.SDK_INT >= 30) n.performAction(AccessibilityAction.ACTION_IME_ENTER.id)
         return "ok"
+    }
+
+    // سحبة سريعة: للريلز والفيديوهات القصيرة وأي قائمة
+    fun swipe(direction: String): String {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        val p = when (direction) {
+            "down" -> floatArrayOf(w / 2, h * .75f, w / 2, h * .25f)
+            "up" -> floatArrayOf(w / 2, h * .25f, w / 2, h * .75f)
+            "left" -> floatArrayOf(w * .85f, h / 2, w * .15f, h / 2)
+            "right" -> floatArrayOf(w * .15f, h / 2, w * .85f, h / 2)
+            else -> return "bad direction"
+        }
+        flyTo(p[0].toInt(), p[1].toInt())
+        Thread.sleep(190)
+        val path = Path().apply { moveTo(p[0], p[1]); lineTo(p[2], p[3]) }
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 130)).build()
+        val sent = dispatchGesture(g, null, null)
+        flyTo(p[2].toInt(), p[3].toInt())
+        return if (sent) "ok" else "failed"
+    }
+
+    // رسم: خطوط مفصولة بـ ; ونقاط x,y من 0 إلى 1000 داخل مربع بوسط الشاشة
+    fun draw(strokes: String): String {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        val side = minOf(w, h) * .8f
+        var count = 0
+        for (line in strokes.split(';').take(60)) {
+            val pts = line.trim().split(Regex("\\s+")).mapNotNull {
+                val v = it.split(',').mapNotNull { n -> n.toFloatOrNull()?.coerceIn(0f, 1000f) }
+                if (v.size == 2) Pair((w - side) / 2 + v[0] / 1000 * side, (h - side) / 2 + v[1] / 1000 * side) else null
+            }
+            if (pts.size < 2) continue
+            val path = Path().apply {
+                moveTo(pts[0].first, pts[0].second)
+                pts.drop(1).forEach { lineTo(it.first, it.second) }
+            }
+            val time = (pts.size * 60L).coerceIn(200L, 1500L)
+            flyTo(pts[0].first.toInt(), pts[0].second.toInt())
+            Thread.sleep(200)
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, time)).build()
+            if (!dispatchGesture(g, null, null)) return "failed"
+            pts.forEachIndexed { i, p ->
+                main.postDelayed({ flyTo(p.first.toInt(), p.second.toInt()) }, time * i / pts.size)
+            }
+            Thread.sleep(time + 100)
+            count++
+        }
+        return if (count > 0) "ok, drew $count strokes" else "no valid strokes"
     }
 
     fun scroll(down: Boolean): String {

@@ -24,7 +24,7 @@ object AppTools {
                     ?: return "app not found"
                 val launch = c.packageManager.getLaunchIntentForPackage(hit.second) ?: return "cannot open"
                 if (!s.tapIcon(hit.first)) {
-                    s.flyTo(500, 900); Thread.sleep(450)
+                    s.flyTo(500, 900); Thread.sleep(200)
                     s.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
                 "ok"
@@ -33,10 +33,13 @@ object AppTools {
             "tap" -> s.tap(a.getString("number").toInt())
             "type_text" -> s.type(a.getString("number").toInt(), a.getString("text"))
             "scroll" -> s.scroll(a.getString("direction") == "down")
+            "swipe" -> return s.swipe(a.getString("direction"))
+            "draw" -> return s.draw(a.getString("strokes"))
+            "go_home" -> { s.performGlobalAction(2); "ok" }
             "go_back" -> { s.performGlobalAction(1); "ok" }
             else -> "unknown tool"
         }
-        Thread.sleep(700) // انتظار تحميل الشاشة
+        Thread.sleep(450) // انتظار تحميل الشاشة
         return result
     }
 }
