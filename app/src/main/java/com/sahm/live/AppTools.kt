@@ -37,9 +37,25 @@ object AppTools {
                 "ok"
             }
             "read_screen" -> return s.read()
+            "open_url" -> {
+                val url = a.getString("url")
+                if (!url.startsWith("https://")) return "https only"
+                s.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                wait = 2000
+                "ok"
+            }
+            "wait" -> {
+                Thread.sleep((a.getString("seconds").toLongOrNull() ?: 10L).coerceIn(1L, 30L) * 1000)
+                return s.read()
+            }
             "find_in_list" -> return s.find(a.getString("text"))
             "draw" -> return s.draw(a.getString("commands"))
-            "swipe" -> return s.swipe(a.getString("direction"))
+            "swipe" -> {
+                val r = s.swipe(a.getString("direction"))
+                Thread.sleep(400)
+                return r
+            }
             "tap" -> s.tap(a.getString("number").toInt())
             "tap_at" -> s.tapAt(a.getString("x").toFloat(), a.getString("y").toFloat())
             "type_text" -> s.type(a.getString("number").toInt(), a.getString("text"))

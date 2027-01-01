@@ -50,7 +50,7 @@ class ControlService : AccessibilityService() {
         stopBtn = TextView(this).apply {
             text = "■"; textSize = 18f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xCCD32F2F.toInt()) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xE6000000.toInt()); setStroke(3, 0x66FFFFFF) }
             setOnClickListener { stopService(Intent(this@ControlService, VoiceService::class.java)) }
             getSystemService(WindowManager::class.java).addView(this, p)
         }
@@ -58,7 +58,34 @@ class ControlService : AccessibilityService() {
 
     fun park() { flyTo(parkX(), 110) }
 
+    private var bubble: TextView? = null
+    private val dim = Runnable { logo?.alpha = .45f }
+    private val hideBubble = Runnable {
+        bubble?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        bubble = null
+    }
+
+    // يعرض كلام المستخدم فوق أي تطبيق
+    fun caption(text: String) = main.post {
+        val view = bubble ?: TextView(this).apply {
+            textSize = 17f; gravity = Gravity.CENTER; maxLines = 3
+            setTextColor(Color.WHITE); setPadding(40, 22, 40, 22)
+            background = GradientDrawable().apply { cornerRadius = 45f; setColor(0xC0000000.toInt()) }
+            val p = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 100 }
+            getSystemService(WindowManager::class.java).addView(this, p)
+            bubble = this
+        }
+        view.text = text
+        main.removeCallbacks(hideBubble)
+        main.postDelayed(hideBubble, 3500)
+    }
+
     fun flyTo(x: Int, y: Int) = main.post {
+        logo?.alpha = 1f
+        main.removeCallbacks(dim)
+        main.postDelayed(dim, 500)
         main.removeCallbacks(parker)
         if (x != parkX() || y != 110) main.postDelayed(parker, 2500)
         val wm = getSystemService(WindowManager::class.java)
@@ -84,6 +111,9 @@ class ControlService : AccessibilityService() {
     }
 
     fun hideLogo() = main.post {
+        main.removeCallbacks(dim)
+        main.removeCallbacks(hideBubble)
+        hideBubble.run()
         main.removeCallbacks(parker)
         stopBtn?.let { getSystemService(WindowManager::class.java).removeView(it) }
         stopBtn = null
@@ -218,32 +248,27 @@ class ControlService : AccessibilityService() {
         return "ok"
     }
 
-    // سحبة سريعة: للريلز والفيديوهات القصيرة وأي قائمة
+    // سحبة كاملة مرة واحدة، والسهم يتحرك قبلها وبعدها فقط
     fun swipe(direction: String): String {
-        val w = resources.displayMetrics.widthPixels.toFloat()
-        val h = resources.displayMetrics.heightPixels.toFloat()
         val p = when (direction) {
-            "down" -> floatArrayOf(w / 2, h * .75f, w / 2, h * .25f)
-            "up" -> floatArrayOf(w / 2, h * .25f, w / 2, h * .75f)
-            "left" -> floatArrayOf(w * .85f, h / 2, w * .15f, h / 2)
-            "right" -> floatArrayOf(w * .15f, h / 2, w * .85f, h / 2)
+            "down" -> floatArrayOf(500f, 780f, 500f, 200f)
+            "up" -> floatArrayOf(500f, 220f, 500f, 800f)
+            "left" -> floatArrayOf(880f, 500f, 120f, 500f)
+            "right" -> floatArrayOf(120f, 500f, 880f, 500f)
             else -> return "bad direction"
         }
-        flyTo(p[0].toInt(), p[1].toInt())
-        Thread.sleep(190)
-        val path = Path().apply { moveTo(p[0], p[1]); lineTo(p[2], p[3]) }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 130)).build()
-        val sent = dispatchGesture(g, null, null)
-        flyTo(p[2].toInt(), p[3].toInt())
-        return if (sent) "ok" else "failed"
+        flyTo(px(p[0]).toInt(), py(p[1]).toInt())
+        Thread.sleep(150)
+        val ok = gesture(Path().apply { moveTo(px(p[0]), py(p[1])); lineTo(px(p[2]), py(p[3])) }, 220)
+        flyTo(px(p[2]).toInt(), py(p[3]).toInt())
+        return if (ok) "swiped once" else "failed"
     }
 
     // رسم: أوامر مفصولة بـ ; والإحداثيات 0-1000 من عرض وطول الشاشة
     fun draw(commands: String): String {
         cancel = false
         var count = 0
-        for (cmd in commands.split(';').take(120)) {
+        for (cmd in commands.split(';', '\n').take(200)) {
             if (cancel) return "cancelled by user after $count strokes"
             val kind = cmd.trim().substringBefore(' ').lowercase()
             val v = Regex("-?\\d+(\\.\\d+)?").findAll(cmd).map { it.value.toFloat() }.toList()
@@ -281,6 +306,9 @@ class ControlService : AccessibilityService() {
     }
 
     fun scroll(down: Boolean): String {
+        val app = rootInActiveWindow?.packageName?.toString() ?: ""
+        if (app.contains("instagram") || app.contains("musically") || app.contains("ugc.trill"))
+            return if (swipe(if (down) "down" else "up") == "swiped once") "ok" else "failed"
         fun find(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (n == null) return null
             // نفضل الأعمق حتى نمرر القائمة وليس الصفحات

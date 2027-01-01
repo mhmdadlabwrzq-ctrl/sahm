@@ -19,7 +19,7 @@ class MainActivity : Activity() {
         wizard = Wizard(this, screen)
         val status = TextView(this).apply { textSize = 20f; gravity = Gravity.CENTER; setPadding(0, 30, 0, 30) }
         val log = TextView(this).apply { textSize = 18f }
-        val command = EditText(this).apply { hint = "اكتب أمرك هون" }
+        val command = EditText(this).apply { hint = "اكتب أمرك هون"; maxLines = 4 }
 
         fun button(label: String, color: Int, action: () -> Unit) = Button(this).apply {
             text = label; textSize = 18f; setTextColor(-1)
