@@ -16,7 +16,31 @@ class VoiceService : Service() {
     private var alive = false
     @Volatile private var pending: String? = null
     private val heard = StringBuilder()
-    private var heardAt = 0L
+    @Volatile private var heardAt = 0L
+    private var swipedAt = 0L
+    private var localAt = 0L
+
+    // "انزل" تنفذ مباشرة بعد ما تخلص الجملة، بدون انتظار النموذج
+    private val quickNext = Runnable {
+        val t = heard.toString().replace(Regex("[\u064B-\u0652.,!؟،]"), "").trim()
+        val next = Regex("^(يا )?(سهم )?(انزل|إنزل|التالي|اللي بعده|الي بعده)( (على |ع )?(ال)?(ريل|فيديو|مقطع))?( (اللي|الي) (بعده|تحته)| التالي)?$")
+        if (next.matches(t) && allowSwipe()) {
+            localAt = SystemClock.elapsedRealtime()
+            tools.execute {
+                try { AppTools.run(this, "swipe", JSONObject().put("direction", "down")) } catch (e: Exception) {}
+            }
+        }
+    }
+
+    // سحبة واحدة لكل أمر
+    @Synchronized
+    private fun allowSwipe(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val many = Regex("مرتين|مرات|ثلاث|تلات|اربع|أربع|خمس").containsMatchIn(heard)
+        if (!many && (now - swipedAt < 2500 || (swipedAt > 0 && heardAt <= swipedAt))) return false
+        swipedAt = now
+        return true
+    }
     @Volatile private var talk = false   // محادثة صوتية
     @Volatile private var once = false   // سؤال واحد بصوت
     @Volatile private var spoke = false
@@ -29,6 +53,7 @@ class VoiceService : Service() {
             ?: i?.getStringExtra("cmd"))?.toString()?.trim()
         if (!cmd.isNullOrEmpty()) {
             Bus.say("أنت (كتابة)", cmd)
+            heard.setLength(0); heard.append(cmd); heardAt = SystemClock.elapsedRealtime()
             if (client?.sendText(cmd) != true) pending = cmd
         }
         if (alive) {
@@ -75,7 +100,9 @@ class VoiceService : Service() {
                     if (now - heardAt > 2500) heard.setLength(0)
                     heardAt = now
                     heard.append(t)
-                    ControlService.instance?.caption(heard.toString().takeLast(120))
+                    ControlService.instance?.caption(heard.toString().takeLast(60))
+                    main.removeCallbacks(quickNext)
+                    main.postDelayed(quickNext, 500)
                 } },
             onToolCall = ::runTool,
             onInterrupted = { audio?.flush() },
@@ -92,6 +119,11 @@ class VoiceService : Service() {
         val c = client
         Bus.say("تنفيذ", "$name $args\n")
         val prefs = getSharedPreferences("sahm", MODE_PRIVATE)
+        if (name == "swipe" && args.optString("direction") == "down" &&
+            (SystemClock.elapsedRealtime() - localAt < 4000 || !allowSwipe())) {
+            c?.sendToolResult(id, name, "already done once. Do not swipe again until the user asks.")
+            return
+        }
         if (name == "teach" || name == "forget_lesson") {
             val lessons = JSONObject(prefs.getString("lessons", "{}")!!)
             if (name == "teach") lessons.put(args.optString("phrase"), args.optString("steps"))

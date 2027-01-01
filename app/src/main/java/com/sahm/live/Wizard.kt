@@ -7,6 +7,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.*
 import android.provider.Settings
+import android.util.Base64
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -15,7 +23,8 @@ import android.widget.FrameLayout
 class Wizard(private val act: Activity, private val screen: FrameLayout) {
     private val prefs = act.getSharedPreferences("sahm", Activity.MODE_PRIVATE)
     private var web: WebView? = null
-    private var preview: GeminiLiveClient? = null
+    private var request = 0
+    private val http = OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build()
     private var track: AudioTrack? = null
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -32,7 +41,7 @@ class Wizard(private val act: Activity, private val screen: FrameLayout) {
     }
 
     fun close() {
-        preview?.close(); preview = null
+        request++
         track?.release(); track = null
         web?.let { screen.removeView(it); it.destroy() }
         web = null
@@ -40,30 +49,65 @@ class Wizard(private val act: Activity, private val screen: FrameLayout) {
 
     private fun tell(text: String) = act.runOnUiThread { web?.evaluateJavascript("msg('$text')", null) }
 
+    // تجربة الصوت عبر نموذج تحويل النص لكلام، مع عرض سبب الفشل
     private fun play(voice: String) {
-        preview?.close()
-        track?.release()
-        val t = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(24000)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(96000)
+        val mine = ++request
+        track?.release(); track = null
+        val key = prefs.getString("key", "")!!
+        Thread {
+            var error = ""
+            val pcm = try {
+                var audio: ByteArray? = null
+                for (model in listOf("gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")) {
+                    val result = tts(key, model, voice)
+                    audio = result.first
+                    error = result.second
+                    if (audio != null) break
+                }
+                audio
+            } catch (e: Exception) { error = e.javaClass.simpleName; null }
+            act.runOnUiThread {
+                if (mine != request || web == null) return@runOnUiThread
+                if (pcm == null) tell("ما زبط الصوت: $error") else {
+                    val t = AudioTrack.Builder()
+                        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(24000)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setBufferSizeInBytes(pcm.size)
+                        .build()
+                    t.write(pcm, 0, pcm.size)
+                    t.play()
+                    track = t
+                    tell("اسمع.. وإذا ما سمعت ارفع صوت الوسائط")
+                }
+            }
+        }.start()
+    }
+
+    private fun tts(key: String, model: String, voice: String): Pair<ByteArray?, String> {
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("parts",
+                JSONArray().put(JSONObject().put("text", "أهلين، أنا سهم، جاهز أساعدك")))))
+            .put("generationConfig", JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
+                    .put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+            .header("x-goog-api-key", key)
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        t.play()
-        track = t
-        lateinit var c: GeminiLiveClient
-        c = GeminiLiveClient(prefs.getString("key", "")!!, "", voice, "",
-            onReady = { c.sendText("قل هذه الجملة فقط: أهلين، أنا سهم، جاهز أساعدك"); tell("اسمع") },
-            onAudio = { if (track === t) t.write(it, 0, it.size) },
-            onTurnDone = { c.close() },
-            onText = { _, _ -> },
-            onToolCall = { id, name, _ -> c.sendToolResult(id, name, "ok") },
-            onInterrupted = {},
-            onClosed = { tell("ما زبط، تأكد من المفتاح والنت") })
-        preview = c
-        c.connect()
+        return http.newCall(request).execute().use { r ->
+            if (!r.isSuccessful) return@use Pair<ByteArray?, String>(null, "خطأ ${r.code}")
+            val data = JSONObject(r.body!!.string()).optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                ?.optJSONObject("inlineData")?.optString("data")
+            if (data.isNullOrEmpty()) Pair<ByteArray?, String>(null, "ما رجع صوت")
+            else Pair<ByteArray?, String>(Base64.decode(data, Base64.DEFAULT), "")
+        }
     }
 
     inner class Bridge {

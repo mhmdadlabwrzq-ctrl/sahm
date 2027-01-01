@@ -19,7 +19,7 @@ class MainActivity : Activity() {
         wizard = Wizard(this, screen)
         val status = TextView(this).apply { textSize = 20f; gravity = Gravity.CENTER; setPadding(0, 30, 0, 30) }
         val log = TextView(this).apply { textSize = 18f }
-        val command = EditText(this).apply { hint = "اكتب أمرك هون"; maxLines = 4 }
+        val command = EditText(this).apply { hint = "اكتب أمرك هون" }
 
         fun button(label: String, color: Int, action: () -> Unit) = Button(this).apply {
             text = label; textSize = 18f; setTextColor(-1)
@@ -47,9 +47,9 @@ class MainActivity : Activity() {
                 val t = command.text.toString().trim()
                 if (t.isNotEmpty()) { start(t); command.setText("") }
             })
-            addView(ScrollView(this@MainActivity).apply { addView(log) })
+            addView(log)
         }
-        screen.addView(root)
+        screen.addView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(0xFF090A0F.toInt()); addView(root) })
         setContentView(screen)
         Bus.listener = { runOnUiThread { status.text = Bus.status; log.text = Bus.log.toString() } }
         Bus.listener?.invoke()
@@ -60,14 +60,10 @@ class MainActivity : Activity() {
         if (!getSharedPreferences("sahm", MODE_PRIVATE).getBoolean("setup", false)) wizard.show()
     }
 
-    // غلاف متحرك يختفي بعد ثوانٍ أو باللمس
-    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    // غلاف متحرك يبقى حتى يكبس المستخدم "ادخل"
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun intro(screen: FrameLayout) {
-        val web = android.webkit.WebView(this).apply {
-            setBackgroundColor(0xFF121316.toInt())
-            settings.javaScriptEnabled = true
-            loadUrl("file:///android_asset/intro.html")
-        }
+        val web = android.webkit.WebView(this)
         var done = false
         fun close() {
             if (done || isDestroyed) return
@@ -76,9 +72,15 @@ class MainActivity : Activity() {
             web.bringToFront()
             web.animate().alpha(0f).setDuration(500).withEndAction { screen.removeView(web); web.destroy() }
         }
-        web.setOnTouchListener { _, _ -> close(); true }
+        web.setBackgroundColor(0xFF121316.toInt())
+        web.settings.javaScriptEnabled = true
+        web.addJavascriptInterface(object {
+            @android.webkit.JavascriptInterface
+            fun enter() { runOnUiThread { close() } }
+        }, "I")
+        web.setOnLongClickListener { close(); true }
+        web.loadUrl("file:///android_asset/intro.html")
         screen.addView(web)
-        web.postDelayed({ close() }, 8500)
     }
 
     override fun onDestroy() { Bus.listener = null; wizard.close(); super.onDestroy() }

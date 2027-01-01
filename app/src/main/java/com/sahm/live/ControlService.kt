@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.os.Build
 import android.view.Display
+import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -68,16 +69,26 @@ class ControlService : AccessibilityService() {
     // يعرض كلام المستخدم فوق أي تطبيق
     fun caption(text: String) = main.post {
         val view = bubble ?: TextView(this).apply {
-            textSize = 17f; gravity = Gravity.CENTER; maxLines = 3
-            setTextColor(Color.WHITE); setPadding(40, 22, 40, 22)
-            background = GradientDrawable().apply { cornerRadius = 45f; setColor(0xC0000000.toInt()) }
+            textSize = 12f; gravity = Gravity.CENTER; maxLines = 2
+            maxWidth = resources.displayMetrics.widthPixels / 2
+            setTextColor(Color.WHITE); setPadding(22, 10, 22, 10)
+            background = GradientDrawable().apply { cornerRadius = 30f; setColor(0xB0000000.toInt()) }
             val p = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 100 }
+                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.RIGHT; x = 140; y = 285 }
             getSystemService(WindowManager::class.java).addView(this, p)
             bubble = this
         }
+        val fresh = view.text.isEmpty()
         view.text = text
+        if (fresh) {
+            // تخرج من جهة الزر
+            view.alpha = 0f; view.scaleX = .2f; view.scaleY = .2f
+            view.post {
+                view.pivotX = view.width.toFloat(); view.pivotY = view.height / 2f
+                view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180)
+            }
+        }
         main.removeCallbacks(hideBubble)
         main.postDelayed(hideBubble, 3500)
     }
@@ -141,18 +152,40 @@ class ControlService : AccessibilityService() {
         nodes.clear()
         val out = StringBuilder()
         fun walk(n: AccessibilityNodeInfo?) {
-            if (n == null || nodes.size >= 250) return
+            if (n == null || nodes.size >= 350) return
             val text = if (n.isPassword) "" else label(n)
             if (n.isVisibleToUser && !n.isPassword && (text.isNotBlank() || n.isClickable || n.isEditable)) {
                 out.append(nodes.size).append(": ").append(text.take(120))
                 if (n.isEditable) out.append(" [input]") else if (n.isClickable) out.append(" [button]")
+                if (text.isBlank()) n.viewIdResourceName?.let { out.append(" id=").append(it.substringAfterLast('/')) }
+                if (n.isCheckable) out.append(if (n.isChecked) " [on]" else " [off]")
+                if (n.isSelected) out.append(" [selected]")
+                val r = Rect().also { n.getBoundsInScreen(it) }
+                val m = resources.displayMetrics
+                out.append(" @").append(r.centerX() * 1000 / m.widthPixels).append(',')
+                    .append(r.centerY() * 1000 / m.heightPixels)
                 out.append('\n')
                 nodes.add(n)
             }
             for (i in 0 until n.childCount) walk(n.getChild(i))
         }
-        walk(rootInActiveWindow)
+        // نقرأ نافذة التطبيق والنوافذ المنبثقة فوقه
+        val roots = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION || it.isActive }
+            .mapNotNull { it.root }
+        if (roots.isEmpty()) walk(rootInActiveWindow) else roots.forEach { walk(it) }
         return if (out.isEmpty()) "الشاشة فارغة أو لم تحمل بعد" else out.toString()
+    }
+
+    // ينتظر حتى تستقر الشاشة قبل القراءة
+    fun settle(): String {
+        var last = read()
+        repeat(6) {
+            Thread.sleep(250)
+            val now = read()
+            if (now == last) return now
+            last = now
+        }
+        return last
     }
 
     // يمرر القائمة حتى يظهر النص المطلوب

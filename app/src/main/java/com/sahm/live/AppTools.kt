@@ -66,6 +66,6 @@ object AppTools {
         }
         Thread.sleep(wait)
         // نرجع الشاشة الجديدة مباشرة لتوفير خطوة
-        return "$result\n" + s.read()
+        return "$result\n" + s.settle()
     }
 }
