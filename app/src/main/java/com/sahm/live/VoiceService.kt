@@ -14,6 +14,7 @@ class VoiceService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var fails = 0
     private var alive = false
+    @Volatile private var pending: String? = null
     @Volatile private var talk = false   // محادثة صوتية
     @Volatile private var once = false   // سؤال واحد بصوت
     @Volatile private var spoke = false
@@ -21,12 +22,21 @@ class VoiceService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
-        if (alive) return START_NOT_STICKY
+        // أمر مكتوب من التطبيق أو من الإشعار
+        val cmd = (i?.let { RemoteInput.getResultsFromIntent(it)?.getCharSequence("cmd") }
+            ?: i?.getStringExtra("cmd"))?.toString()?.trim()
+        if (!cmd.isNullOrEmpty()) {
+            Bus.say("أنت (كتابة)", cmd)
+            if (client?.sendText(cmd) != true) pending = cmd
+        }
+        if (alive) {
+            if (!cmd.isNullOrEmpty()) getSystemService(NotificationManager::class.java).notify(1, notification())
+            return START_NOT_STICKY
+        }
         alive = true
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("v", "سهم", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, "v").setContentTitle("سهم يستمع")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now).build()
+        val n = notification()
         if (Build.VERSION.SDK_INT >= 30)
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         else startForeground(1, n)
@@ -35,16 +45,28 @@ class VoiceService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun notification(): Notification {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+        val pi = PendingIntent.getService(this, 2, Intent(this, VoiceService::class.java), flags)
+        val write = Notification.Action.Builder(null as android.graphics.drawable.Icon?, "اكتب أمر", pi)
+            .addRemoteInput(RemoteInput.Builder("cmd").setLabel("اكتب أمرك").build()).build()
+        return Notification.Builder(this, "v").setContentTitle("سهم يستمع")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now).addAction(write).build()
+    }
+
     private fun connect() {
         val key = getSharedPreferences("sahm", MODE_PRIVATE).getString("key", "")!!
         Bus.status("جاري الاتصال...")
         client = GeminiLiveClient(key, AppTools.appNames(this),
             getSharedPreferences("sahm", MODE_PRIVATE).getString("voice", "Achird")!!,
             getSharedPreferences("sahm", MODE_PRIVATE).getString("memory", "")!!,
-            onReady = { fails = 0; Bus.status("احكي، أنا سامعك"); ControlService.instance?.park(); ControlService.instance?.showStop() },
+            onReady = { fails = 0; Bus.status("احكي، أنا سامعك"); ControlService.instance?.park(); ControlService.instance?.showStop(); pending?.let { if (client?.sendText(it) == true) pending = null } },
             onAudio = { if (talk || once) { spoke = true; audio?.play(it) } },
             onTurnDone = { if (spoke) { once = false; spoke = false } },
-            onText = { who, t -> Bus.say(who, t) },
+            onText = { who, t ->
+                if (who == "أنت" && (t.contains("وقف") || t.contains("وقّف"))) ControlService.instance?.cancel = true
+                Bus.say(who, t) },
             onToolCall = ::runTool,
             onInterrupted = { audio?.flush() },
             onClosed = { reason -> main.post {
@@ -59,6 +81,14 @@ class VoiceService : Service() {
     private fun runTool(id: String, name: String, args: JSONObject) {
         val c = client
         Bus.say("تنفيذ", "$name $args\n")
+        if (name == "look_screen") {
+            tools.execute {
+                val img = ControlService.instance?.screenshot()
+                if (img != null) c?.sendImage(img)
+                c?.sendToolResult(id, name, if (img != null) "image sent" else "screenshot not available")
+            }
+            return
+        }
         if (name == "remember") {
             val p = getSharedPreferences("sahm", MODE_PRIVATE)
             val m = (p.getString("memory", "") + "\n" + args.optString("fact")).takeLast(1500)

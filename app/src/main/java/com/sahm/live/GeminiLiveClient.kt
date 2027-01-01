@@ -59,12 +59,23 @@ class GeminiLiveClient(
             .put(tool("speak_once", "Make your next reply audible, only to ask a necessary question"))
         tools.put(tool("swipe", "Swipe gesture. down = next reel/short/item, up = previous, left, right", "direction"))
             .put(tool("go_home", "Go to the home screen"))
-        tools.put(tool("draw", "Draw on the current drawing canvas. strokes: lines separated by ';', " +
-            "each line is points 'x,y x,y x,y' with values 0-1000, y grows downward", "strokes"))
+        tools.put(tool("draw", "Draw on the open canvas. Commands separated by ';', coordinates 0-1000 of screen width and height: " +
+            "'line x,y x,y', 'curve x,y x,y x,y' (smooth), 'circle x,y r', 'ellipse x,y rx,ry', 'rect x,y x,y'. " +
+            "r, rx, ry are in width units", "commands"))
+            .put(tool("find_in_list", "Scroll the list until this text is visible", "text"))
+            .put(tool("look_screen", "Get an image of the screen, for icons, pictures and drawings"))
+            .put(tool("tap_at", "Tap a point seen in the image, x and y 0-1000", "x", "y"))
         tools.put(tool("youtube_search", "Open YouTube search results", "query"))
             .put(tool("remember", "Save a lasting preference, e.g. a channel the user follows", "fact"))
             .put(tool("forget_all", "Delete all saved preferences, only when asked"))
         val prompt = "أنت سهم، مساعد صوتي سريع يحكي باللهجة الأردنية بجمل قصيرة. " +
+            "افهم قصد المستخدم مثل إنسان: انتبه للسياق وما سبق من كلام، وللتصحيح مثل: لا قصدي، " +
+            "وللكلام العفوي والمزاج. " +
+            "نتيجة الأدوات تحتوي الشاشة الجديدة فلا تستدع read_screen بعدها. للقوائم الطويلة استخدم find_in_list. " +
+            "إذا كان العنصر أيقونة أو صورة بلا اسم فاستدع look_screen ثم tap_at. " +
+            "في الرسم: استدع look_screen لترى مساحة الرسم، خطط الرسمة كأجزاء، وارسمها كلها بأمر draw واحد " +
+            "بأشكال ومنحنيات وتفاصيل، ثم look_screen وأصلح الناقص. " +
+            "إذا قال وقف فتوقف فوراً. الرسائل المكتوبة أوامر من المستخدم مثل الصوت. " +
             "مهم جداً: لا تستدعي أي أداة إلا إذا طلب المستخدم ذلك بأمر واضح وموجه لك. " +
             "تجاهل الضجيج وكلام الآخرين وصوت الفيديوهات والأغاني. " +
             "إذا لم تفهم أو كان الكلام غير واضح فلا تنفذ شيئاً واسأل بعد speak_once. " +
@@ -109,6 +120,17 @@ class GeminiLiveClient(
         ws?.send(JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
             .put("mimeType", "audio/pcm;rate=16000")
             .put("data", Base64.encodeToString(pcm, 0, len, Base64.NO_WRAP)))).toString())
+    }
+
+    fun sendText(text: String): Boolean {
+        if (!ready) return false
+        return ws?.send(JSONObject().put("realtimeInput", JSONObject().put("text", text)).toString()) == true
+    }
+
+    fun sendImage(jpeg: ByteArray) {
+        ws?.send(JSONObject().put("realtimeInput", JSONObject().put("video", JSONObject()
+            .put("mimeType", "image/jpeg")
+            .put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP)))).toString())
     }
 
     fun sendToolResult(id: String, name: String, result: String) {

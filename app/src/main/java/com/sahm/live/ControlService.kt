@@ -3,6 +3,11 @@ package com.sahm.live
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.os.Build
+import android.view.Display
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.animation.ValueAnimator
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -63,7 +68,7 @@ class ControlService : AccessibilityService() {
         val fromX = pos.x; val fromY = pos.y
         anim?.cancel()
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 180
+            duration = 120
             addUpdateListener {
                 val p = it.animatedValue as Float
                 pos.x = (fromX + (x - 8 - fromX) * p).toInt()
@@ -92,14 +97,24 @@ class ControlService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
+    @Volatile var cancel = false
+
+    private fun label(n: AccessibilityNodeInfo, depth: Int = 0): String {
+        val own = (n.text ?: n.contentDescription)?.toString() ?: ""
+        if (own.isNotBlank() || depth > 3 || !(n.isClickable || depth > 0)) return own
+        return (0 until n.childCount).mapNotNull { n.getChild(it) }
+            .map { label(it, depth + 1) }.filter { it.isNotBlank() }.joinToString(" | ")
+    }
+
+    @Synchronized
     fun read(): String {
         nodes.clear()
         val out = StringBuilder()
         fun walk(n: AccessibilityNodeInfo?) {
             if (n == null || nodes.size >= 250) return
-            val label = (n.text ?: n.contentDescription)?.toString() ?: ""
-            if (n.isVisibleToUser && !n.isPassword && (label.isNotBlank() || n.isClickable || n.isEditable)) {
-                out.append(nodes.size).append(": ").append(label.take(100))
+            val text = if (n.isPassword) "" else label(n)
+            if (n.isVisibleToUser && !n.isPassword && (text.isNotBlank() || n.isClickable || n.isEditable)) {
+                out.append(nodes.size).append(": ").append(text.take(120))
                 if (n.isEditable) out.append(" [input]") else if (n.isClickable) out.append(" [button]")
                 out.append('\n')
                 nodes.add(n)
@@ -108,6 +123,65 @@ class ControlService : AccessibilityService() {
         }
         walk(rootInActiveWindow)
         return if (out.isEmpty()) "الشاشة فارغة أو لم تحمل بعد" else out.toString()
+    }
+
+    // يمرر القائمة حتى يظهر النص المطلوب
+    fun find(text: String): String {
+        cancel = false
+        repeat(10) {
+            if (cancel) return "cancelled by user"
+            val screen = read()
+            if (screen.contains(text, true)) return "found\n$screen"
+            if (scroll(true) != "ok") return "not found\n$screen"
+            Thread.sleep(350)
+        }
+        return "not found\n" + read()
+    }
+
+    private fun gesture(path: Path, time: Long): Boolean {
+        val done = CountDownLatch(1)
+        var ok = false
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, time)).build()
+        val sent = dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(d: GestureDescription?) { ok = true; done.countDown() }
+            override fun onCancelled(d: GestureDescription?) { done.countDown() }
+        }, null)
+        if (sent) done.await(time + 1500, TimeUnit.MILLISECONDS)
+        return ok
+    }
+
+    private fun px(x: Float) = x.coerceIn(0f, 1000f) / 1000 * resources.displayMetrics.widthPixels
+    private fun py(y: Float) = y.coerceIn(0f, 1000f) / 1000 * resources.displayMetrics.heightPixels
+
+    fun tapAt(x: Float, y: Float): String {
+        flyTo(px(x).toInt(), py(y).toInt())
+        Thread.sleep(90)
+        return if (gesture(Path().apply { moveTo(px(x), py(y)); lineTo(px(x) + 1, py(y)) }, 40)) "ok" else "failed"
+    }
+
+    // صورة للشاشة حتى يرى النموذج الأيقونات والرسم
+    fun screenshot(): ByteArray? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val done = CountDownLatch(1)
+        var out: ByteArray? = null
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+            override fun onSuccess(r: AccessibilityService.ScreenshotResult) {
+                val hard = Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace)
+                val soft = hard?.copy(Bitmap.Config.ARGB_8888, false)
+                if (soft != null) {
+                    val small = Bitmap.createScaledBitmap(soft, 720, soft.height * 720 / soft.width, true)
+                    val bytes = ByteArrayOutputStream()
+                    small.compress(Bitmap.CompressFormat.JPEG, 70, bytes)
+                    out = bytes.toByteArray()
+                }
+                r.hardwareBuffer.close()
+                done.countDown()
+            }
+            override fun onFailure(code: Int) { done.countDown() }
+        })
+        done.await(3, TimeUnit.SECONDS)
+        return out
     }
 
     // يرجع للشاشة الرئيسية ويكبس أيقونة التطبيق بالسهم إذا كانت ظاهرة
@@ -125,7 +199,7 @@ class ControlService : AccessibilityService() {
         var n = nodes.getOrNull(i) ?: return "bad number, read_screen again"
         val r = Rect().also { n.getBoundsInScreen(it) }
         flyTo(r.centerX(), r.centerY())
-        Thread.sleep(200)
+        Thread.sleep(90)
         while (!n.isClickable) n = n.parent ?: return "not clickable"
         return if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "ok" else "failed"
     }
@@ -134,7 +208,7 @@ class ControlService : AccessibilityService() {
         val n = nodes.getOrNull(i) ?: return "bad number"
         val r = Rect().also { n.getBoundsInScreen(it) }
         flyTo(r.centerX(), r.centerY())
-        Thread.sleep(200)
+        Thread.sleep(90)
         n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -165,35 +239,45 @@ class ControlService : AccessibilityService() {
         return if (sent) "ok" else "failed"
     }
 
-    // رسم: خطوط مفصولة بـ ; ونقاط x,y من 0 إلى 1000 داخل مربع بوسط الشاشة
-    fun draw(strokes: String): String {
-        val w = resources.displayMetrics.widthPixels.toFloat()
-        val h = resources.displayMetrics.heightPixels.toFloat()
-        val side = minOf(w, h) * .8f
+    // رسم: أوامر مفصولة بـ ; والإحداثيات 0-1000 من عرض وطول الشاشة
+    fun draw(commands: String): String {
+        cancel = false
         var count = 0
-        for (line in strokes.split(';').take(60)) {
-            val pts = line.trim().split(Regex("\\s+")).mapNotNull {
-                val v = it.split(',').mapNotNull { n -> n.toFloatOrNull()?.coerceIn(0f, 1000f) }
-                if (v.size == 2) Pair((w - side) / 2 + v[0] / 1000 * side, (h - side) / 2 + v[1] / 1000 * side) else null
+        for (cmd in commands.split(';').take(120)) {
+            if (cancel) return "cancelled by user after $count strokes"
+            val kind = cmd.trim().substringBefore(' ').lowercase()
+            val v = Regex("-?\\d+(\\.\\d+)?").findAll(cmd).map { it.value.toFloat() }.toList()
+            val p = v.chunked(2).filter { it.size == 2 }.map { PointF(px(it[0]), py(it[1])) }
+            val path = Path()
+            val unit = resources.displayMetrics.widthPixels / 1000f
+            when {
+                kind == "circle" && v.size >= 3 ->
+                    path.addCircle(px(v[0]), py(v[1]), v[2] * unit, Path.Direction.CW)
+                kind == "ellipse" && v.size >= 4 -> path.addOval(RectF(px(v[0]) - v[2] * unit, py(v[1]) - v[3] * unit,
+                    px(v[0]) + v[2] * unit, py(v[1]) + v[3] * unit), Path.Direction.CW)
+                kind == "rect" && p.size >= 2 -> {
+                    path.moveTo(p[0].x, p[0].y); path.lineTo(p[1].x, p[0].y)
+                    path.lineTo(p[1].x, p[1].y); path.lineTo(p[0].x, p[1].y); path.close()
+                }
+                kind == "curve" && p.size >= 3 -> {
+                    path.moveTo(p[0].x, p[0].y)
+                    for (i in 0 until p.size - 1) {
+                        val a = p[maxOf(i - 1, 0)]; val b = p[i]; val c = p[i + 1]; val d = p[minOf(i + 2, p.size - 1)]
+                        path.cubicTo(b.x + (c.x - a.x) / 6, b.y + (c.y - a.y) / 6,
+                            c.x - (d.x - b.x) / 6, c.y - (d.y - b.y) / 6, c.x, c.y)
+                    }
+                }
+                p.size >= 2 -> { path.moveTo(p[0].x, p[0].y); p.drop(1).forEach { path.lineTo(it.x, it.y) } }
+                else -> continue
             }
-            if (pts.size < 2) continue
-            val path = Path().apply {
-                moveTo(pts[0].first, pts[0].second)
-                pts.drop(1).forEach { lineTo(it.first, it.second) }
-            }
-            val time = (pts.size * 60L).coerceIn(200L, 1500L)
-            flyTo(pts[0].first.toInt(), pts[0].second.toInt())
-            Thread.sleep(200)
-            val g = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0, time)).build()
-            if (!dispatchGesture(g, null, null)) return "failed"
-            pts.forEachIndexed { i, p ->
-                main.postDelayed({ flyTo(p.first.toInt(), p.second.toInt()) }, time * i / pts.size)
-            }
-            Thread.sleep(time + 100)
+            val measure = PathMeasure(path, false)
+            val start = FloatArray(2)
+            measure.getPosTan(0f, start, null)
+            flyTo(start[0].toInt(), start[1].toInt())
+            if (!gesture(path, (measure.length / 3).toLong().coerceIn(80L, 900L))) return "failed after $count"
             count++
         }
-        return if (count > 0) "ok, drew $count strokes" else "no valid strokes"
+        return "ok, drew $count strokes"
     }
 
     fun scroll(down: Boolean): String {
