@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.ImageView
+import android.widget.TextView
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -30,7 +31,31 @@ class ControlService : AccessibilityService() {
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
         PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT; x = 40; y = 300 }
 
+    // بعد ثانيتين ونصف بدون أوامر يركن السهم فوق على اليمين
+    private val parker: Runnable = Runnable { park() }
+    private fun parkX() = resources.displayMetrics.widthPixels - 130
+    private var stopBtn: TextView? = null
+
+    fun showStop() = main.post {
+        if (stopBtn != null) return@post
+        val p = WindowManager.LayoutParams(110, 110,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
+            .apply { gravity = Gravity.TOP or Gravity.RIGHT; x = 20; y = 270 }
+        stopBtn = TextView(this).apply {
+            text = "■"; textSize = 18f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xCCD32F2F.toInt()) }
+            setOnClickListener { stopService(Intent(this@ControlService, VoiceService::class.java)) }
+            getSystemService(WindowManager::class.java).addView(this, p)
+        }
+    }
+
+    fun park() { flyTo(parkX(), 110) }
+
     fun flyTo(x: Int, y: Int) = main.post {
+        main.removeCallbacks(parker)
+        if (x != parkX() || y != 110) main.postDelayed(parker, 2500)
         val wm = getSystemService(WindowManager::class.java)
         val v = logo ?: ShineArrow(this).apply {
             wm.addView(this, pos); logo = this
@@ -54,6 +79,9 @@ class ControlService : AccessibilityService() {
     }
 
     fun hideLogo() = main.post {
+        main.removeCallbacks(parker)
+        stopBtn?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        stopBtn = null
         anim?.cancel()
         logo?.let { getSystemService(WindowManager::class.java).removeView(it) }
         logo = null

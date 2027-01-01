@@ -19,6 +19,13 @@ class MainActivity : Activity() {
             setText(prefs.getString("key", ""))
         }
         val status = TextView(this)
+        // أصوات شباب، تتغير بعد إيقاف ثم ابدأ
+        val voices = listOf("Achird", "Algieba", "Iapetus", "Charon", "Orus", "Fenrir", "Puck")
+        val voice = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("صوت: ودود", "صوت: ناعم", "صوت: واضح", "صوت: رسمي", "صوت: حازم", "صوت: متحمس", "صوت: مرح"))
+            setSelection(maxOf(0, voices.indexOf(prefs.getString("voice", "Achird"))))
+        }
         val log = TextView(this).apply { textSize = 18f }
         fun button(label: String, action: () -> Unit) =
             Button(this).apply { text = label; setOnClickListener { action() } }
@@ -26,8 +33,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 80, 40, 40)
             addView(key)
+            addView(voice)
             addView(button("ابدأ") {
-                prefs.edit().putString("key", key.text.toString().trim()).apply()
+                prefs.edit().putString("key", key.text.toString().trim())
+                    .putString("voice", voices[voice.selectedItemPosition]).apply()
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                     requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
                         "android.permission.POST_NOTIFICATIONS"), 1)

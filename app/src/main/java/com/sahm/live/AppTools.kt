@@ -34,6 +34,13 @@ object AppTools {
             "type_text" -> s.type(a.getString("number").toInt(), a.getString("text"))
             "scroll" -> s.scroll(a.getString("direction") == "down")
             "swipe" -> return s.swipe(a.getString("direction"))
+            "youtube_search" -> {
+                val url = "https://www.youtube.com/results?search_query=" + android.net.Uri.encode(a.getString("query"))
+                s.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                    .setPackage("com.google.android.youtube").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Thread.sleep(1200)
+                "ok"
+            }
             "draw" -> return s.draw(a.getString("strokes"))
             "go_home" -> { s.performGlobalAction(2); "ok" }
             "go_back" -> { s.performGlobalAction(1); "ok" }

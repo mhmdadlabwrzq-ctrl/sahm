@@ -39,7 +39,9 @@ class VoiceService : Service() {
         val key = getSharedPreferences("sahm", MODE_PRIVATE).getString("key", "")!!
         Bus.status("جاري الاتصال...")
         client = GeminiLiveClient(key, AppTools.appNames(this),
-            onReady = { fails = 0; Bus.status("احكي، أنا سامعك") },
+            getSharedPreferences("sahm", MODE_PRIVATE).getString("voice", "Achird")!!,
+            getSharedPreferences("sahm", MODE_PRIVATE).getString("memory", "")!!,
+            onReady = { fails = 0; Bus.status("احكي، أنا سامعك"); ControlService.instance?.park(); ControlService.instance?.showStop() },
             onAudio = { if (talk || once) { spoke = true; audio?.play(it) } },
             onTurnDone = { if (spoke) { once = false; spoke = false } },
             onText = { who, t -> Bus.say(who, t) },
@@ -56,6 +58,19 @@ class VoiceService : Service() {
 
     private fun runTool(id: String, name: String, args: JSONObject) {
         val c = client
+        Bus.say("تنفيذ", "$name $args\n")
+        if (name == "remember") {
+            val p = getSharedPreferences("sahm", MODE_PRIVATE)
+            val m = (p.getString("memory", "") + "\n" + args.optString("fact")).takeLast(1500)
+            p.edit().putString("memory", m).apply()
+            c?.sendToolResult(id, name, "saved")
+            return
+        }
+        if (name == "forget_all") {
+            getSharedPreferences("sahm", MODE_PRIVATE).edit().remove("memory").apply()
+            c?.sendToolResult(id, name, "cleared")
+            return
+        }
         if (name == "set_voice" || name == "speak_once") {
             if (name == "speak_once") once = true
             else { talk = args.optString("mode") == "on"; if (!talk) audio?.flush() }
